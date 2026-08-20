@@ -8,7 +8,11 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
 from homeassistant.components.recorder import get_instance
-from homeassistant.components.recorder.models import StatisticData, StatisticMetaData
+from homeassistant.components.recorder.models import (
+    StatisticData,
+    StatisticMeanType,
+    StatisticMetaData,
+)
 from homeassistant.components.recorder.statistics import (
     async_add_external_statistics,
     get_last_statistics,
@@ -20,6 +24,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
+from homeassistant.util.unit_conversion import VolumeConverter
 
 from .api import (
     HourlyBucket,
@@ -213,11 +218,12 @@ class RWaterCoordinator(DataUpdateCoordinator[dict[str, RegisterData]]):
             rows.append(StatisticData(start=bucket.start, state=bucket.value, sum=running))
 
         metadata = StatisticMetaData(
-            has_mean=False,
+            mean_type=StatisticMeanType.NONE,
             has_sum=True,
             name=f"{register.meter_serial or register.meter_id} water consumption",
             source=DOMAIN,
             statistic_id=statistic_id,
+            unit_class=VolumeConverter.UNIT_CLASS,
             unit_of_measurement=unit,
         )
         async_add_external_statistics(self.hass, metadata, rows)

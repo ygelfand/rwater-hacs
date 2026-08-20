@@ -45,7 +45,6 @@ SENSORS: tuple[RWaterSensorDescription, ...] = (
         key="latest_hour",
         translation_key="latest_hour",
         device_class=SensorDeviceClass.WATER,
-        state_class=SensorStateClass.MEASUREMENT,
         value_fn=lambda data: data.latest.value if data.latest else None,
     ),
     RWaterSensorDescription(
