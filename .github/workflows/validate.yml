@@ -1,0 +1,131 @@
+name: Validate
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "0 0 * * *"
+  workflow_dispatch:
+
+jobs:
+  # These two stay on moving refs: both validate against current requirements, and both have abandoned
+  # their tags — hacs/action last tagged in 2022, home-assistant/actions has one tag from 2021.
+  hacs:
+    name: HACS
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: HACS validation
+        uses: hacs/action@main
+        with:
+          category: integration
+
+  hassfest:
+    name: Hassfest
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Hassfest validation
+        uses: home-assistant/actions/hassfest@master
+
+  python:
+    name: Python
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pipx install ruff
+      - run: ruff check custom_components/rwater tests
+      - run: ruff format --check custom_components/rwater tests
+      - run: python -m compileall -q custom_components/rwater
+      - name: Parsing tests
+        run: python tests/test_parsing.py
+
+  metadata:
+    name: Metadata
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: JSON is parseable
+        run: |
+          for f in hacs.json \
+                   custom_components/rwater/manifest.json \
+                   custom_components/rwater/icons.json \
+                   custom_components/rwater/strings.json \
+                   custom_components/rwater/translations/en.json; do
+            python -m json.tool "$f" >/dev/null && echo "$f ok"
+          done
+
+      # en.json is a copy of strings.json; changing one and not the other ships
+      # untranslated config flow keys.
+      - name: Translations in sync with strings.json
+        run: |
+          python - <<'PY'
+          import json, sys
+          a = json.load(open("custom_components/rwater/strings.json"))
+          b = json.load(open("custom_components/rwater/translations/en.json"))
+          sys.exit(None if a == b else "en.json is out of sync with strings.json")
+          PY
+
+      - name: Brand images present and correctly sized
+        run: |
+          python - <<'PY'
+          import pathlib, struct, sys
+          expected = {
+              "icon.png": 256, "icon@2x.png": 512,
+              "logo.png": 256, "logo@2x.png": 512,
+              "dark_icon.png": 256, "dark_icon@2x.png": 512,
+          }
+          brand = pathlib.Path("custom_components/rwater/brand")
+          problems = []
+          for name, size in expected.items():
+              path = brand / name
+              if not path.is_file():
+                  problems.append(f"{name}: missing (run 'make brand')")
+                  continue
+              data = path.read_bytes()
+              if data[:8] != b"\x89PNG\r\n\x1a\n":
+                  problems.append(f"{name}: not a PNG")
+                  continue
+              width, height = struct.unpack(">II", data[16:24])
+              if (width, height) != (size, size):
+                  problems.append(f"{name}: {width}x{height}, expected {size}x{size}")
+              else:
+                  print(f"{name} ok ({width}x{height})")
+          sys.exit("\n".join(problems) if problems else None)
+          PY
+
+      - name: Manifest agrees with hacs.json and the component directory
+        run: |
+          python - <<'PY'
+          import json, pathlib, sys
+          manifest = json.load(open("custom_components/rwater/manifest.json"))
+          hacs = json.load(open("hacs.json"))
+          problems = []
+
+          required = {"domain", "name", "version", "documentation", "issue_tracker",
+                      "codeowners", "iot_class", "config_flow"}
+          if missing := required - manifest.keys():
+              problems.append(f"manifest.json missing keys: {sorted(missing)}")
+
+          if manifest.get("domain") != "rwater":
+              problems.append(f"domain is {manifest.get('domain')!r}, expected 'rwater'")
+
+          # HACS installs by domain directory name; a mismatch installs to the wrong path.
+          if not pathlib.Path(f"custom_components/{manifest['domain']}").is_dir():
+              problems.append(f"no custom_components/{manifest['domain']} directory")
+
+          if "recorder" not in manifest.get("dependencies", []):
+              problems.append("dependencies must include 'recorder' (statistics are written)")
+
+          if not hacs.get("homeassistant"):
+              problems.append("hacs.json should pin a minimum homeassistant version")
+
+          sys.exit("\n".join(problems) if problems else print("manifest ok"))
+          PY

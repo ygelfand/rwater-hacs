@@ -1,0 +1,11 @@
+{
+  "entity": {
+    "sensor": {
+      "latest_hour": { "default": "mdi:water" },
+      "today": { "default": "mdi:water-outline" },
+      "yesterday": { "default": "mdi:history" },
+      "last_reading": { "default": "mdi:clock-outline" },
+      "meter_reading": { "default": "mdi:gauge" }
+    }
+  }
+}

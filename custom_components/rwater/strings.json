@@ -1,0 +1,65 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Regional Water Authority",
+        "description": "Sign in with your myaccount.rwater.com credentials. Every meter on the account is discovered automatically.",
+        "data": {
+          "username": "Email address",
+          "password": "Password",
+          "backfill_days": "Days of history to import"
+        },
+        "data_description": {
+          "backfill_days": "Imported in the background after setup. Use 0 to import everything your account still has."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Re-authenticate",
+        "description": "The stored password for {username} was rejected. Enter the current password.",
+        "data": { "password": "Password" }
+      },
+      "reconfigure": {
+        "title": "Reconfigure",
+        "description": "Update the sign-in details and re-run meter discovery.",
+        "data": { "username": "Email address", "password": "Password" }
+      }
+    },
+    "error": {
+      "invalid_auth": "Invalid email address or password.",
+      "cannot_connect": "Could not reach the rwater portal.",
+      "mfa_required": "This account now requires an extra verification step at sign-in, which this integration cannot complete automatically.",
+      "no_meters": "Sign-in worked, but no active water meters were found on this account.",
+      "unknown": "Unexpected error."
+    },
+    "abort": {
+      "already_configured": "This account is already set up.",
+      "reauth_successful": "Re-authentication was successful.",
+      "reconfigure_successful": "Reconfiguration was successful.",
+      "wrong_account": "Those credentials are for a different account than the one being reconfigured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Options",
+        "data": {
+          "lookback_days": "Days to re-check each poll",
+          "backfill_days": "Days of history to import"
+        },
+        "data_description": {
+          "lookback_days": "Usage is published several hours late, so recent days are re-fetched to pick up hours that have since appeared.",
+          "backfill_days": "Increase this to import more history. Use 0 to import everything your account still has."
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "latest_hour": { "name": "Latest hour usage" },
+      "today": { "name": "Usage today" },
+      "yesterday": { "name": "Usage yesterday" },
+      "last_reading": { "name": "Last reading" },
+      "meter_reading": { "name": "Meter reading" }
+    }
+  }
+}
