@@ -111,6 +111,7 @@ class RWaterCoordinator(DataUpdateCoordinator[dict[str, RegisterData]]):
         self.client = client
         self._backfill_task: asyncio.Task | None = None
         self._backfilled: set[str] = set()
+        self._backfill_done: set[str] = set()
         self._registers: list[Register] = []
         self._registers_at: datetime | None = None
 
@@ -186,7 +187,7 @@ class RWaterCoordinator(DataUpdateCoordinator[dict[str, RegisterData]]):
                 data.meter_reading, data.meter_reading_date = reading
 
             result[register.key] = data
-            if data.hourly:
+            if data.hourly and register.key in self._backfill_done:
                 await self._async_write_statistics(register, list(data.hourly.values()))
 
         self._schedule_backfill(registers)
@@ -195,21 +196,23 @@ class RWaterCoordinator(DataUpdateCoordinator[dict[str, RegisterData]]):
     # ------------------------------------------------------------------- statistics
 
     async def _async_write_statistics(
-        self, register: Register, buckets: list[HourlyBucket]
-    ) -> None:
-        """Insert hourly buckets as external statistics.
+        self, register: Register, buckets: list[HourlyBucket], baseline: float | None = None
+    ) -> float:
+        """Insert hourly buckets as external statistics, returning the final sum.
 
-        Rows are keyed by start time, so re-writing a day updates it in place.
+        Rows are keyed by start time, so re-writing a day updates it in place. Writes
+        are queued on the recorder rather than committed, so a caller writing several
+        batches in sequence must thread ``baseline`` through instead of reading it back.
         """
         if not buckets:
-            return
+            return baseline or 0.0
         if (unit := unit_for(register)) is None:
-            return
+            return baseline or 0.0
         buckets = sorted(buckets, key=lambda bucket: bucket.start)
         statistic_id = statistic_id_for(register)
-        earliest = buckets[0].start
 
-        baseline = await self._async_sum_before(statistic_id, earliest)
+        if baseline is None:
+            baseline = await self._async_sum_before(statistic_id, buckets[0].start)
 
         running = baseline
         rows: list[StatisticData] = []
@@ -228,18 +231,20 @@ class RWaterCoordinator(DataUpdateCoordinator[dict[str, RegisterData]]):
         )
         async_add_external_statistics(self.hass, metadata, rows)
         _LOGGER.debug(
-            "Wrote %d hourly statistics for %s ending %s",
+            "Wrote %d hourly statistics for %s ending %s (sum %s)",
             len(rows),
             statistic_id,
             rows[-1]["start"],
+            running,
         )
+        return running
 
     async def _async_sum_before(self, statistic_id: str, when: datetime) -> float:
         """Running sum immediately before ``when``, so re-writes stay continuous."""
         recorder = get_instance(self.hass)
 
         last = await recorder.async_add_executor_job(
-            get_last_statistics, self.hass, 1, statistic_id, True, {"sum", "start"}
+            get_last_statistics, self.hass, 1, statistic_id, True, {"sum"}
         )
         rows = (last or {}).get(statistic_id) or []
         if not rows:
@@ -275,9 +280,11 @@ class RWaterCoordinator(DataUpdateCoordinator[dict[str, RegisterData]]):
         )
 
     async def _async_backfill(self, registers: list[Register]) -> None:
-        """Load history behind whatever is already stored.
+        """Write the whole series, oldest first, in one ordered pass.
 
-        Resumes from the oldest stored statistic, so a restart mid-backfill continues.
+        The range runs to today inclusive rather than stopping where stored data
+        begins: the running sum has to be continuous across the join, and only one
+        writer can own it. The regular poll defers to this until it finishes.
         """
         requested = self._backfill_days
         today = dt_util.now().date()
@@ -290,25 +297,28 @@ class RWaterCoordinator(DataUpdateCoordinator[dict[str, RegisterData]]):
                 target = register.min_date
             if target is None:
                 _LOGGER.debug("No backfill floor available for %s", statistic_id)
+                self._backfill_done.add(register.key)
                 continue
 
+            # Already covered back to the target, so the stored series is coherent and
+            # the poll can keep the tail up to date on its own.
             oldest = await self._async_oldest_statistic(statistic_id, target)
-            end = min(oldest.date(), today) if oldest else today
-            if target >= end:
-                _LOGGER.debug("Backfill for %s already complete", statistic_id)
+            if oldest and oldest.date() <= target:
+                _LOGGER.debug("History for %s already reaches %s", statistic_id, target)
+                self._backfill_done.add(register.key)
                 continue
 
-            days = (end - target).days
             _LOGGER.info(
                 "Backfilling %d day(s) of history for %s (%s to %s)",
-                days,
+                (today - target).days + 1,
                 statistic_id,
                 target,
-                end,
+                today,
             )
+            running = await self._async_sum_before(statistic_id, dt_util.start_of_local_day(target))
             written = 0
             day = target
-            while day < end:
+            while day <= today:
                 try:
                     buckets = await self.client.async_hourly_usage(
                         register, day, dt_util.DEFAULT_TIME_ZONE
@@ -317,10 +327,11 @@ class RWaterCoordinator(DataUpdateCoordinator[dict[str, RegisterData]]):
                     _LOGGER.warning("Backfill stopped at %s: %s", day, err)
                     return
                 if buckets:
-                    await self._async_write_statistics(register, buckets)
+                    running = await self._async_write_statistics(register, buckets, running)
                     written += len(buckets)
                 day += timedelta(days=1)
                 await asyncio.sleep(BACKFILL_REQUEST_DELAY)
+            self._backfill_done.add(register.key)
             _LOGGER.info("Backfill for %s complete: %d hourly values", statistic_id, written)
 
     async def _async_oldest_statistic(self, statistic_id: str, since: date) -> datetime | None:
