@@ -6,7 +6,6 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
-import aiohttp
 import voluptuous as vol
 from homeassistant.config_entries import (
     ConfigFlow,
@@ -15,7 +14,6 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import callback
-from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.selector import (
     NumberSelector,
     NumberSelectorConfig,
@@ -25,7 +23,7 @@ from homeassistant.helpers.selector import (
     TextSelectorType,
 )
 
-from . import RWaterConfigEntry
+from . import RWaterConfigEntry, async_new_session
 from .api import (
     Register,
     RWaterAuthError,
@@ -67,7 +65,7 @@ class RWaterConfigFlow(ConfigFlow, domain=DOMAIN):
         self, username: str, password: str
     ) -> tuple[str | None, list[Register], str | None]:
         """Log in and discover meters. Returns (user_id, registers, error_key)."""
-        session = async_create_clientsession(self.hass, cookie_jar=aiohttp.CookieJar())
+        session = async_new_session(self.hass)
         client = RWaterClient(session, username, password)
         try:
             await client.async_login()

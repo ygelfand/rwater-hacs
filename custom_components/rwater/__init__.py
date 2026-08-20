@@ -17,11 +17,14 @@ PLATFORMS: list[Platform] = [Platform.SENSOR]
 type RWaterConfigEntry = ConfigEntry[RWaterCoordinator]
 
 
+def async_new_session(hass: HomeAssistant) -> aiohttp.ClientSession:
+    """Session with a private cookie jar that holds cookie values verbatim."""
+    return async_create_clientsession(hass, cookie_jar=aiohttp.CookieJar(quote_cookie=False))
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: RWaterConfigEntry) -> bool:
     """Set up Regional Water Authority from a config entry."""
-    # Private cookie jar: the portal session cookie must not be shared with the
-    # global Home Assistant session.
-    session = async_create_clientsession(hass, cookie_jar=aiohttp.CookieJar())
+    session = async_new_session(hass)
     client = RWaterClient(
         session,
         entry.data[CONF_USERNAME],

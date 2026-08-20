@@ -194,7 +194,14 @@ class RWaterClient:
                     "Origin": str(b2c),
                 },
             ) as resp:
-                body = await resp.json(content_type=None)
+                try:
+                    body = await resp.json(content_type=None)
+                except ValueError as err:
+                    raise RWaterAuthError(
+                        "the sign-in endpoint returned a page instead of a result; "
+                        f"the portal may have changed (HTTP {resp.status}, "
+                        f"{resp.headers.get('Content-Type')})"
+                    ) from err
         except ClientError as err:
             raise RWaterConnectionError(f"sign-in request failed: {err}") from err
 
